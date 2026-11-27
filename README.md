@@ -19,6 +19,9 @@ datacat web1:/var/log/nginx/access.log web2:/var/log/nginx/access.log   # severa
 datacat -c datacat.json                          # your own dashboard
 ```
 
+See [GUIDE.md](GUIDE.md) for the full query language, every config option,
+and how to set up your log format so the latency and domain widgets have data.
+
 ## Sources
 
 | argument | what it does |
