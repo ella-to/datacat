@@ -1,0 +1,61 @@
+{
+  "title": "prod",
+  "format": "auto",
+  "window": "1h",
+  "refresh": "2s",
+  "max_records": 500000,
+  "filter": "bot = no",
+  "sources": [
+    { "name": "web1", "type": "ssh", "host": "deploy@web1.example.com", "path": "/var/log/nginx/access.log", "backfill": 50000 },
+    { "name": "web2", "type": "ssh", "host": "web2", "path": "/var/log/nginx/access.log", "sudo": true },
+    { "name": "local", "type": "file", "path": "./logs/access.log*" },
+    { "name": "docker", "type": "command", "command": "docker logs -f --tail 1000 nginx 2>/dev/null" }
+  ],
+  "tabs": [
+    {
+      "name": "Overview",
+      "rows": [
+        {
+          "height": 7,
+          "widgets": [
+            { "title": "Requests", "query": "count" },
+            { "title": "Req/s", "query": "stats rate" },
+            { "title": "5xx rate", "query": "stats pct(status >= 500)" },
+            { "title": "p95", "query": "stats p95(rt)" },
+            { "title": "Visitors", "query": "stats distinct(ip)" }
+          ]
+        },
+        {
+          "widgets": [
+            { "title": "Traffic by domain", "query": "timeseries by host limit 6", "width": 2 },
+            { "title": "Rising domains", "query": "trend host" }
+          ]
+        },
+        {
+          "widgets": [
+            { "title": "Top paths", "query": "top path 20" },
+            { "title": "Servers", "query": "stats count, pct(status >= 500), p95(rt) by source" },
+            { "title": "Errors today", "query": "status >= 500 | top path", "window": "24h" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "API",
+      "rows": [
+        {
+          "widgets": [
+            { "title": "API latency p95", "query": "host = api.example.com | timeseries p95(rt) every 1m", "width": 2 },
+            { "title": "Slowest endpoints", "query": "host = api.example.com | stats p95(rt), count by path2" }
+          ]
+        },
+        {
+          "widgets": [
+            { "title": "Writes", "query": "host = api.example.com method in (POST, PUT, PATCH, DELETE) | timeseries by method" },
+            { "title": "Failing calls", "query": "host = api.example.com status >= 500 | tail" }
+          ]
+        }
+      ]
+    }
+  ]
+}
