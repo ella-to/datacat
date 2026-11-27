@@ -145,3 +145,43 @@ func TestExplore(t *testing.T) {
 		t.Fatal(h.term.Text())
 	}
 }
+
+func TestDragOnChartZooms(t *testing.T) {
+	h := newHarness(t, 160, 48, &config.Config{Window: "all"})
+	h.settle()
+	x, y := -1, -1
+	for i, l := range strings.Split(h.term.Text(), "\n") {
+		if j := strings.Index(l, "┄┄┄┄"); j >= 0 {
+			x, y = len([]rune(l[:j]))+5, i+2
+			break
+		}
+	}
+	if x < 0 {
+		t.Fatal("no chart found\n" + h.term.Text())
+	}
+	h.ctx.InputMouseMove(x, y)
+	h.frame()
+	h.ctx.InputMouseDown(x, y, microui.MouseLeft)
+	h.frame()
+	for dx := 1; dx <= 20; dx += 4 {
+		h.ctx.InputMouseMove(x+dx, y)
+		h.frame()
+	}
+	if txt := h.dump("selecting"); !strings.Contains(txt, "release to zoom") {
+		t.Fatal("no selection feedback\n" + txt)
+	}
+	h.ctx.InputMouseUp(x+20, y, microui.MouseLeft)
+	h.frame()
+	if !h.app.zoomed() || h.app.zoom[0] >= h.app.zoom[1] {
+		t.Fatalf("zoom = %v", h.app.zoom)
+	}
+	h.settle()
+	if txt := h.dump("zoomed"); !strings.Contains(txt, "⌕ ") {
+		t.Fatal("zoom chip missing\n" + txt)
+	}
+	h.ctx.InputText("z")
+	h.frame()
+	if h.app.zoomed() {
+		t.Fatal("z did not reset zoom")
+	}
+}

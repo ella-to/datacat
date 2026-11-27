@@ -31,6 +31,7 @@ type view struct {
 	filter  query.Expr
 	widths  map[*config.Widget]int
 	paused  bool
+	zoom    [2]int64 // absolute unix-ns range picked on a chart; zero: follow window
 }
 
 // App is the dashboard.
@@ -47,6 +48,11 @@ type App struct {
 	win     int
 	paused  bool
 	explore *config.Widget
+	zoom    [2]int64 // see view.zoom
+	drag    struct { // chart range selection in progress
+		w  *config.Widget
+		x0 int // plot column where the drag started
+	}
 
 	filterText string
 	filterErr  string
@@ -158,7 +164,10 @@ func (a *App) Work(ctx context.Context) {
 			if w.Win != 0 {
 				win = w.Win
 			}
-			if win > 0 {
+			switch {
+			case v.zoom[1] != 0:
+				o.From, o.To = v.zoom[0], v.zoom[1]
+			case win > 0:
 				o.From = info.MaxT - int64(win)
 			}
 			out[w] = query.Exec(a.store, w.Compiled, o)
@@ -287,14 +296,44 @@ func (a *App) setTab(i int) {
 		return
 	}
 	a.active = i
+	a.drag.w = nil
 	ws := tabWidgets(&a.tabs[i])
 	a.update(func(v *view) { v.widgets = ws })
 }
 
 func (a *App) setWindow(i int) {
 	a.win = (i + len(windows)) % len(windows)
+	a.zoom = [2]int64{}
 	d := windowDur(windows[a.win])
-	a.update(func(v *view) { v.window = d })
+	a.update(func(v *view) { v.window, v.zoom = d, [2]int64{} })
+}
+
+// setZoom pins every widget to the absolute range [from, to) (unix ns), as
+// picked by dragging across a chart. A zero range goes back to the window.
+func (a *App) setZoom(from, to int64) {
+	a.zoom = [2]int64{from, to}
+	z := a.zoom
+	a.update(func(v *view) { v.zoom = z })
+}
+
+func (a *App) zoomed() bool { return a.zoom[1] != 0 }
+
+// zoomLabel describes the pinned range, e.g. "Jan 02 15:04 → 15:30".
+func (a *App) zoomLabel() string {
+	from, to := time.Unix(0, a.zoom[0]), time.Unix(0, a.zoom[1])
+	return rangeLabel(from, to)
+}
+
+func rangeLabel(from, to time.Time) string {
+	d := to.Sub(from)
+	lf, lt := "15:04", "15:04"
+	if d < 10*time.Minute {
+		lf, lt = "15:04:05", "15:04:05"
+	}
+	if from.YearDay() != to.YearDay() || from.Year() != to.Year() {
+		lf, lt = "Jan 02 "+lf, "Jan 02 "+lt
+	}
+	return from.Format(lf) + " → " + to.Format(lt) + " (" + shortDur(d) + ")"
 }
 
 func (a *App) setPaused(p bool) {
@@ -353,6 +392,8 @@ func (a *App) keys(ctx *microui.Context) {
 		a.setTab((a.active - 1 + len(a.tabs)) % len(a.tabs))
 	case k&microui.KeyTab != 0, k&microui.KeyRight != 0:
 		a.setTab((a.active + 1) % len(a.tabs))
+	case k&microui.KeyEscape != 0 && a.zoomed():
+		a.setZoom(0, 0)
 	case k&microui.KeyEscape != 0:
 		if a.filterText != "" {
 			a.filterText = ""
@@ -376,6 +417,8 @@ func (a *App) keys(ctx *microui.Context) {
 			a.setWindow(a.win + 1)
 		case r == 'W' || r == '[':
 			a.setWindow(a.win - 1)
+		case r == 'z':
+			a.setZoom(0, 0)
 		case r == 'p' || r == ' ':
 			a.setPaused(!a.paused)
 		}
@@ -442,6 +485,12 @@ func (a *App) controlsRow(ctx *microui.Context) {
 	if a.paused {
 		pauseLabel = "paused"
 	}
+	zoomChip := ""
+	if a.zoomed() {
+		zoomChip = "⌕ " + a.zoomLabel() + " ×"
+		widths = append(widths[:2], append([]int{textW(zoomChip) + 2}, widths[2:]...)...)
+		chips += textW(zoomChip) + 2
+	}
 	widths = append(widths, 8)
 	widths[1] = -(chips + 8 + 2)
 	ctx.LayoutRow(widths, 1)
@@ -459,9 +508,12 @@ func (a *App) controlsRow(ctx *microui.Context) {
 	if a.filterText == "" && ctx.Focus() != a.filterID {
 		placeholder(ctx, "/ to filter all widgets, e.g.  host = api.example.com  status >= 500  bot = no")
 	}
+	if zoomChip != "" && chip(ctx, zoomChip, true) {
+		a.setZoom(0, 0)
+	}
 	for i, w := range windows {
 		ctx.PushID(100 + i)
-		if chip(ctx, w, i == a.win) {
+		if chip(ctx, w, i == a.win && !a.zoomed()) {
 			a.setWindow(i)
 		}
 		ctx.PopID()
@@ -546,7 +598,7 @@ func (a *App) footer(ctx *microui.Context, info store.Info, busy time.Duration) 
 		sp = append(sp, span{"filter: " + a.filterErr + "   ", statusCritical})
 	}
 	end := drawSpans(ctx, r.X, r.Y, r.X+r.W, sp)
-	help := fmt.Sprintf("1-9 tabs  / filter  e explore  w window  p pause  q quit   %s", busy.Round(time.Millisecond))
+	help := fmt.Sprintf("1-9 tabs  / filter  e explore  w window  drag chart to zoom  z unzoom  p pause  q quit   %s", busy.Round(time.Millisecond))
 	if x := r.X + r.W - textW(help); x > end+2 {
 		ctx.DrawText(ctx.Style.Font, help, microui.Vec2{X: x, Y: r.Y}, colGrid.Lerp(colText2, 0.6))
 	}

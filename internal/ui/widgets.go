@@ -533,10 +533,35 @@ func (a *App) chart(ctx *microui.Context, w *config.Widget, res *query.Result, i
 
 	// hover: crosshair column + values for that bucket in the legend row
 	hover := -1
-	if m := ctx.MousePos(); ctx.MouseOver(plot) {
+	m := ctx.MousePos()
+	if ctx.MouseOver(plot) {
 		hover = m.X - plot.X
 		ctx.DrawRect(microui.Rect{X: m.X, Y: plot.Y, W: 1, H: plot.H}, microui.Hex(0xffffff).WithAlpha(40))
 	}
+
+	// drag across the plot to pin every widget to the selected time range
+	id := ctx.GetID("plot")
+	ctx.UpdateControl(id, plot, 0)
+	if ctx.Focus() == id && ctx.MousePressed() == microui.MouseLeft {
+		a.drag.w, a.drag.x0 = w, m.X-plot.X
+	}
+	selecting := ""
+	if a.drag.w == w {
+		cur := min(max(m.X-plot.X, 0), plot.W-1)
+		lo, hi := min(a.drag.x0, cur), max(a.drag.x0, cur)
+		from, to := tAt(lo).UnixNano(), tAt(hi).UnixNano()+res.Step
+		if ctx.MouseDown()&microui.MouseLeft != 0 {
+			ctx.DrawRect(microui.Rect{X: plot.X + lo, Y: plot.Y, W: hi - lo + 1, H: plot.H}, colAccent.WithAlpha(70))
+			selecting = rangeLabel(time.Unix(0, from), time.Unix(0, to))
+			hover = cur
+		} else {
+			a.drag.w = nil
+			if hi > lo {
+				a.setZoom(from, to)
+			}
+		}
+	}
+
 	ly := in.Y
 	if !multi {
 		if hover < 0 {
@@ -547,10 +572,16 @@ func (a *App) chart(ctx *microui.Context, w *config.Widget, res *query.Result, i
 		ctx.DrawRect(microui.Rect{X: plot.X, Y: y, W: plot.W, H: 1}, colPanel)
 	}
 	var sp []span
-	if hover >= 0 {
+	switch {
+	case selecting != "":
+		sp = append(sp, span{"⇔ " + selecting + "  ", colText}, span{"release to zoom", colText2})
+	case hover >= 0:
 		sp = append(sp, span{timeLabel(tAt(hover), tspan) + "  ", colText})
 	}
 	for i, s := range res.Series {
+		if selecting != "" {
+			break
+		}
 		label := s.Name
 		if label == "" {
 			label = "(empty)"
