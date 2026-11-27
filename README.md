@@ -1,4 +1,4 @@
-# vizi
+# datacat
 
 A small terminal dashboard for nginx-style access logs, built on
 [ella.to/microui](https://github.com/ella-to/microui). Point it at a local
@@ -10,13 +10,13 @@ It's one static binary with no agent on the server and no database. Remote
 logs are read over your existing `ssh` setup.
 
 ```sh
-go install ella.to/vizi@latest
+go install ella.to/datacat@latest
 
-vizi demo                                       # synthetic live traffic, to look around
-vizi /var/log/nginx/access.log                  # local file (follows it)
-vizi deploy@web1:/var/log/nginx/access.log      # remote, streamed over ssh
-vizi web1:/var/log/nginx/access.log web2:/var/log/nginx/access.log   # several servers
-vizi -c vizi.json                               # your own dashboard
+datacat demo                                     # synthetic live traffic, to look around
+datacat /var/log/nginx/access.log                # local file (follows it)
+datacat deploy@web1:/var/log/nginx/access.log    # remote, streamed over ssh
+datacat web1:/var/log/nginx/access.log web2:/var/log/nginx/access.log   # several servers
+datacat -c datacat.json                          # your own dashboard
 ```
 
 ## Sources
@@ -39,11 +39,11 @@ Flags: `-n` lines to backfill per source (default: up to `max`, `-1` = all),
 ## Log format
 
 `-format auto` (the default) detects `combined`, `common`, `vhost_combined`,
-`host_combined` (`$host` first) and `vizi`. Any nginx `log_format` string also
+`host_combined` (`$host` first) and `datacat`. Any nginx `log_format` string also
 works, so you can paste yours in as is:
 
 ```sh
-vizi -format '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$http_x_forwarded_for"' access.log
+datacat -format '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$http_x_forwarded_for"' access.log
 ```
 
 The stock `combined` format has no domain or timing, so the per-domain and
@@ -51,13 +51,13 @@ latency widgets stay empty with it. This format adds both and is detected
 automatically:
 
 ```nginx
-log_format vizi '$remote_addr - $remote_user [$time_local] "$request" '
+log_format datacat '$remote_addr - $remote_user [$time_local] "$request" '
                 '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
                 '"$host" $request_time $upstream_response_time';
-access_log /var/log/nginx/access.log vizi;
+access_log /var/log/nginx/access.log datacat;
 ```
 
-Every variable that vizi doesn't know becomes a field with the same name, for
+Every variable that datacat doesn't know becomes a field with the same name, for
 example `http_x_forwarded_for = 1.2.3.4`.
 
 ## Using the dashboard
@@ -112,16 +112,16 @@ family. `source` is the server name when you stream several.
 
 ```sh
 # the same language works from the shell, for scripts and cron reports
-vizi query 'status >= 500 | top path' access.log
-vizi query 'stats count, pct(status >= 500), p95(rt) by source' web1:/var/log/nginx/access.log web2:/var/log/nginx/access.log
-vizi query 'timeseries by class every 1h' -window 24h access.log
+datacat query 'status >= 500 | top path' access.log
+datacat query 'stats count, pct(status >= 500), p95(rt) by source' web1:/var/log/nginx/access.log web2:/var/log/nginx/access.log
+datacat query 'timeseries by class every 1h' -window 24h access.log
 ```
 
 ## Configuring dashboards
 
-`vizi init > vizi.json` writes a starting point. vizi loads `./vizi.json`
-when you run it with no arguments, or use `-c file`. `vizi check -c file`
-validates every query. See [vizi.example.json](vizi.example.json).
+`datacat init > datacat.json` writes a starting point. datacat loads `./datacat.json`
+when you run it with no arguments, or use `-c file`. `datacat check -c file`
+validates every query. See [datacat.example.json](datacat.example.json).
 
 ```json
 {

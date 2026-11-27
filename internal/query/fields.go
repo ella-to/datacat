@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"ella.to/vizi/internal/logparse"
+	"ella.to/datacat/internal/logparse"
 )
 
 // fieldKind tells the evaluator how to compare a field.

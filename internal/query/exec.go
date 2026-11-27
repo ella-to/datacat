@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"ella.to/vizi/internal/logparse"
-	"ella.to/vizi/internal/store"
+	"ella.to/datacat/internal/logparse"
+	"ella.to/datacat/internal/store"
 )
 
 // Options scope a query execution.

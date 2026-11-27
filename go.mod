@@ -1,4 +1,4 @@
-module ella.to/vizi
+module ella.to/datacat
 
 go 1.27.4
 

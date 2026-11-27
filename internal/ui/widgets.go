@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/query"
 	"ella.to/microui"
 	"ella.to/microui/renderer"
-	"ella.to/vizi/internal/config"
-	"ella.to/vizi/internal/query"
 )
 
 func textW(s string) int { return renderer.StringWidth(s) }

@@ -1,4 +1,4 @@
-// Package config loads vizi's JSON dashboard configuration.
+// Package config loads datacat's JSON dashboard configuration.
 package config
 
 import (
@@ -8,14 +8,14 @@ import (
 	"os"
 	"time"
 
-	"ella.to/vizi/internal/query"
-	"ella.to/vizi/internal/source"
+	"ella.to/datacat/internal/query"
+	"ella.to/datacat/internal/source"
 )
 
 // Config is the whole dashboard file.
 type Config struct {
 	Title      string        `json:"title,omitempty"`
-	Format     string        `json:"format,omitempty"`      // default log format: auto, combined, vizi, ... or a log_format string
+	Format     string        `json:"format,omitempty"`      // default log format: auto, combined, datacat, ... or a log_format string
 	Window     string        `json:"window,omitempty"`      // initial time window: 5m 15m 1h 6h 24h 7d all
 	Refresh    string        `json:"refresh,omitempty"`     // how often widgets recompute
 	MaxRecords int           `json:"max_records,omitempty"` // records kept in memory
@@ -71,10 +71,10 @@ func Load(path string) (*Config, error) {
 
 // Finish fills defaults and compiles every widget query. Query errors are
 // kept on the widget (shown in the UI) and also returned joined, so
-// "vizi check" can report them.
+// "datacat check" can report them.
 func (c *Config) Finish() error {
 	if c.Title == "" {
-		c.Title = "vizi"
+		c.Title = "datacat"
 	}
 	if c.Format == "" {
 		c.Format = "auto"
@@ -236,7 +236,7 @@ func DefaultTabs() []Tab {
 	}
 }
 
-// Example returns a commented-by-example config for "vizi init".
+// Example returns a commented-by-example config for "datacat init".
 func Example() *Config {
 	follow := true
 	return &Config{

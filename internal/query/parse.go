@@ -1,4 +1,4 @@
-// Package query implements vizi's small log query language.
+// Package query implements datacat's small log query language.
 //
 //	[filter] [| filter ...] [| stage]
 //
@@ -37,7 +37,7 @@ import (
 	"time"
 	"unicode"
 
-	"ella.to/vizi/internal/logparse"
+	"ella.to/datacat/internal/logparse"
 )
 
 // ---- lexer -----------------------------------------------------------------

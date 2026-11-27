@@ -17,14 +17,14 @@ func TestParseCombined(t *testing.T) {
 	}
 }
 
-func TestParseVizi(t *testing.T) {
+func TestParseDatacat(t *testing.T) {
 	p, _ := NewParser("auto")
 	var r Record
 	line := `1.2.3.4 - bob [26/Nov/2026:21:28:03 +0000] "POST /login HTTP/2.0" 302 0 "-" "Mozilla/5.0" "app.example.com" 0.123 0.120, 0.003`
 	if err := p.Parse(line, &r); err != nil {
 		t.Fatal(err)
 	}
-	if p.Detected() != "vizi" || r.Host != "app.example.com" || r.RT != 0.123 || r.URT != 0.120 || r.User != "bob" || r.Referer != "" {
+	if p.Detected() != "datacat" || r.Host != "app.example.com" || r.RT != 0.123 || r.URT != 0.120 || r.User != "bob" || r.Referer != "" {
 		t.Fatalf("%s %+v", p.Detected(), r)
 	}
 }

@@ -1,12 +1,12 @@
-// Command vizi is a terminal dashboard for nginx-style access logs, local or
+// Command datacat is a terminal dashboard for nginx-style access logs, local or
 // streamed live from remote servers over ssh.
 //
-//	vizi access.log
-//	vizi deploy@web1:/var/log/nginx/access.log
-//	vizi -c vizi.json
-//	vizi demo
-//	vizi query 'status >= 500 | top path' access.log
-//	vizi init > vizi.json
+//	datacat access.log
+//	datacat deploy@web1:/var/log/nginx/access.log
+//	datacat -c datacat.json
+//	datacat demo
+//	datacat query 'status >= 500 | top path' access.log
+//	datacat init > datacat.json
 package main
 
 import (
@@ -22,23 +22,23 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/query"
+	"ella.to/datacat/internal/source"
+	"ella.to/datacat/internal/store"
+	"ella.to/datacat/internal/ui"
 	"ella.to/microui/renderer"
-	"ella.to/vizi/internal/config"
-	"ella.to/vizi/internal/query"
-	"ella.to/vizi/internal/source"
-	"ella.to/vizi/internal/store"
-	"ella.to/vizi/internal/ui"
 )
 
-const usage = `vizi - access log dashboard for the terminal
+const usage = `datacat - access log dashboard for the terminal
 
 usage:
-  vizi [flags] [source ...]        open the dashboard
-  vizi demo                        dashboard over synthetic live traffic
-  vizi query [flags] QUERY [source ...]
+  datacat [flags] [source ...]     open the dashboard
+  datacat demo                     dashboard over synthetic live traffic
+  datacat query [flags] QUERY [source ...]
                                    run one query and print the result
-  vizi init                        print an example config
-  vizi check -c FILE               validate a config
+  datacat init                     print an example config
+  datacat check -c FILE            validate a config
 
 sources:
   ./access.log  /var/log/nginx/access.log*     local files, globs, .gz
@@ -83,9 +83,9 @@ type options struct {
 }
 
 func newFlags(o *options) *flag.FlagSet {
-	fs := flag.NewFlagSet("vizi", flag.ContinueOnError)
+	fs := flag.NewFlagSet("datacat", flag.ContinueOnError)
 	fs.StringVar(&o.config, "c", "", "dashboard config `file` (JSON)")
-	fs.StringVar(&o.format, "format", "", "log format: auto, combined, common, vhost_combined, vizi, or an nginx log_format string")
+	fs.StringVar(&o.format, "format", "", "log format: auto, combined, common, vhost_combined, datacat, or an nginx log_format string")
 	fs.StringVar(&o.window, "window", "", "initial time window: 5m 15m 1h 6h 24h 7d all")
 	fs.IntVar(&o.backfill, "n", 0, "existing lines to load per source before following (-1 = all)")
 	fs.IntVar(&o.max, "max", 0, "records kept in memory (default 500000)")
@@ -126,8 +126,8 @@ func load(o *options, args []string) (*config.Config, error) {
 			return nil, err
 		}
 		cfg = c
-	} else if _, err := os.Stat("vizi.json"); err == nil && len(args) == 0 {
-		c, err := config.Load("vizi.json")
+	} else if _, err := os.Stat("datacat.json"); err == nil && len(args) == 0 {
+		c, err := config.Load("datacat.json")
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +152,7 @@ func load(o *options, args []string) (*config.Config, error) {
 		if a == "cmd:demo" {
 			cfg.Sources = append(cfg.Sources, source.Spec{Name: "demo", Type: "demo"})
 			if cfg.Title == "" {
-				cfg.Title = "vizi demo"
+				cfg.Title = "datacat demo"
 			}
 			continue
 		}
@@ -164,7 +164,7 @@ func load(o *options, args []string) (*config.Config, error) {
 		cfg.Sources = append(cfg.Sources, s)
 	}
 	if len(cfg.Sources) == 0 {
-		return nil, fmt.Errorf("no sources: pass a log file, user@host:/path, or -c config.json (try: vizi demo)")
+		return nil, fmt.Errorf("no sources: pass a log file, user@host:/path, or -c config.json (try: datacat demo)")
 	}
 	// unique names, so the "source" field can tell servers apart
 	seen := map[string]int{}
@@ -209,12 +209,12 @@ func dashboard(args []string) int {
 	}
 	cfg, err := load(&o, rest)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 	term, err := renderer.NewTerminal()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 
@@ -225,7 +225,7 @@ func dashboard(args []string) int {
 	runners, err := startSources(ctx, cfg, st, &wg)
 	if err != nil {
 		term.Close()
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 	app := ui.New(cfg, st, runners, term.Size, cancel)
@@ -238,7 +238,7 @@ func dashboard(args []string) int {
 	cancel()
 	wg.Wait()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 	return 0
@@ -251,7 +251,7 @@ func check(args []string) int {
 		return 2
 	}
 	if o.config == "" {
-		o.config = "vizi.json"
+		o.config = "datacat.json"
 	}
 	cfg, err := config.Load(o.config)
 	if err == nil {
@@ -289,7 +289,7 @@ func runQuery(args []string) int {
 		return 2
 	}
 	if len(rest) < 1 {
-		fmt.Fprintln(os.Stderr, "usage: vizi query [flags] QUERY [source ...]")
+		fmt.Fprintln(os.Stderr, "usage: datacat query [flags] QUERY [source ...]")
 		return 2
 	}
 	q, err := query.Parse(rest[0])
@@ -302,7 +302,7 @@ func runQuery(args []string) int {
 	}
 	cfg, err := load(&o, rest[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 	if !follow {
@@ -321,7 +321,7 @@ func runQuery(args []string) int {
 	defer cancelSrc()
 	runners, err := startSources(srcCtx, cfg, st, &wg)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vizi:", err)
+		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
 	var filter query.Expr

@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"ella.to/vizi/internal/config"
-	"ella.to/vizi/internal/logparse"
-	"ella.to/vizi/internal/query"
-	"ella.to/vizi/internal/source"
-	"ella.to/vizi/internal/store"
+	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/logparse"
+	"ella.to/datacat/internal/query"
+	"ella.to/datacat/internal/source"
+	"ella.to/datacat/internal/store"
 )
 
 // BenchmarkOverviewPass measures one worker pass over the Overview tab with

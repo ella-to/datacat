@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"ella.to/vizi/internal/logparse"
-	"ella.to/vizi/internal/store"
+	"ella.to/datacat/internal/logparse"
+	"ella.to/datacat/internal/store"
 )
 
 func mkStore(t *testing.T, lines ...string) *store.Store {
 	t.Helper()
-	p, _ := logparse.NewParser("vizi")
+	p, _ := logparse.NewParser("datacat")
 	s := store.New(1000)
 	var batch []logparse.Record
 	for _, l := range lines {

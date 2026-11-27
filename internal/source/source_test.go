@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"ella.to/vizi/internal/store"
+	"ella.to/datacat/internal/store"
 )
 
 func waitFor(t *testing.T, st *store.Store, n int) {
@@ -66,7 +66,7 @@ func TestFollowFileWithRotation(t *testing.T) {
 	os.Rename(path, path+".1")
 	write(path, lines[200:230], os.O_CREATE|os.O_TRUNC)
 	waitFor(t, st, 121)
-	if s := r.Status.Snapshot(); s.Bad != 0 || s.Format != "vizi" {
+	if s := r.Status.Snapshot(); s.Bad != 0 || s.Format != "datacat" {
 		t.Fatalf("status %+v", s)
 	}
 }

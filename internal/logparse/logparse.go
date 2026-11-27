@@ -39,12 +39,12 @@ var Presets = map[string]string{
 	"common":         `$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent`,
 	"vhost_combined": `$host:$server_port $remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"`,
 	"host_combined":  `$host $remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"`,
-	// vizi is the recommended nginx format: combined plus host and timings.
-	"vizi": `$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$host" $request_time $upstream_response_time`,
+	// datacat is the recommended nginx format: combined plus host and timings.
+	"datacat": `$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$host" $request_time $upstream_response_time`,
 }
 
 // AutoOrder lists presets from most to least specific.
-var AutoOrder = []string{"vizi", "vhost_combined", "host_combined", "combined", "common"}
+var AutoOrder = []string{"datacat", "vhost_combined", "host_combined", "combined", "common"}
 
 type token struct {
 	lit  string // literal text, when name == ""

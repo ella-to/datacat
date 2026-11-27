@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/logparse"
+	"ella.to/datacat/internal/source"
+	"ella.to/datacat/internal/store"
 	"ella.to/microui"
 	"ella.to/microui/renderer"
-	"ella.to/vizi/internal/config"
-	"ella.to/vizi/internal/logparse"
-	"ella.to/vizi/internal/source"
-	"ella.to/vizi/internal/store"
 )
 
 type harness struct {
@@ -84,8 +84,8 @@ func (h *harness) click(x, y int) {
 
 func (h *harness) dump(name string) string {
 	txt := h.term.Text()
-	if os.Getenv("VIZI_DUMP") != "" {
-		os.WriteFile(os.Getenv("VIZI_DUMP")+"/"+name+".txt", []byte(txt), 0o644)
+	if os.Getenv("DATACAT_DUMP") != "" {
+		os.WriteFile(os.Getenv("DATACAT_DUMP")+"/"+name+".txt", []byte(txt), 0o644)
 	}
 	return txt
 }

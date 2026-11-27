@@ -4,7 +4,7 @@ package store
 import (
 	"sync"
 
-	"ella.to/vizi/internal/logparse"
+	"ella.to/datacat/internal/logparse"
 )
 
 // Store is a bounded, concurrency-safe ring of records. Writers append in

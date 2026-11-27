@@ -1,4 +1,4 @@
-// Package ui is vizi's terminal dashboard, built on ella.to/microui.
+// Package ui is datacat's terminal dashboard, built on ella.to/microui.
 //
 // Threads: the UI goroutine owns every App field except those under mu.
 // A worker goroutine recomputes the active tab's widgets whenever the data,
@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/query"
+	"ella.to/datacat/internal/source"
+	"ella.to/datacat/internal/store"
 	"ella.to/microui"
-	"ella.to/vizi/internal/config"
-	"ella.to/vizi/internal/query"
-	"ella.to/vizi/internal/source"
-	"ella.to/vizi/internal/store"
 )
 
 var windows = []string{"5m", "15m", "1h", "6h", "24h", "7d", "all"}
@@ -195,7 +195,7 @@ var (
 	statusCritical = microui.Hex(0xdc3c3d)
 )
 
-// Setup installs vizi's theme; pass it to renderer.WithSetup.
+// Setup installs datacat's theme; pass it to renderer.WithSetup.
 func (a *App) Setup(ctx *microui.Context) {
 	c := &ctx.Style.Colors
 	c[microui.ColorText] = colText
@@ -220,7 +220,7 @@ func (a *App) UI(ctx *microui.Context) {
 	w, h := a.size()
 	screen := microui.Rect{W: w, H: h}
 	const opt = microui.OptNoTitle | microui.OptNoResize | microui.OptNoScroll | microui.OptNoFrame
-	if !ctx.BeginWindowEx("vizi", screen, opt).Active() {
+	if !ctx.BeginWindowEx("datacat", screen, opt).Active() {
 		return
 	}
 	defer ctx.EndWindow()
