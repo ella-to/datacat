@@ -134,7 +134,7 @@ func (a *App) update(fn func(v *view)) {
 func (a *App) Work(ctx context.Context) {
 	t := time.NewTicker(a.refresh)
 	defer t.Stop()
-	var lastGen, lastVer uint64 = ^uint64(0), ^uint64(0)
+	var lastGen, lastVer, lastGeo uint64 = ^uint64(0), ^uint64(0), ^uint64(0)
 	for {
 		select {
 		case <-ctx.Done():
@@ -150,7 +150,8 @@ func (a *App) Work(ctx context.Context) {
 		}
 		a.mu.Unlock()
 		info := a.store.Info()
-		if v.paused && v.gen == lastGen || v.gen == lastGen && info.Version == lastVer {
+		geoVer := query.Geo().Version() // new locations change geo widgets without new records
+		if v.paused && v.gen == lastGen || v.gen == lastGen && info.Version == lastVer && geoVer == lastGeo {
 			continue
 		}
 		start := time.Now()
@@ -178,7 +179,7 @@ func (a *App) Work(ctx context.Context) {
 		}
 		a.busy = time.Since(start)
 		a.mu.Unlock()
-		lastGen, lastVer = v.gen, info.Version
+		lastGen, lastVer, lastGeo = v.gen, info.Version, geoVer
 	}
 }
 
@@ -594,6 +595,7 @@ func (a *App) footer(ctx *microui.Context, info store.Info, busy time.Duration) 
 		}
 		sp = append(sp, span{"   ", colText})
 	}
+	sp = append(sp, geoSpans()...)
 	if a.filterErr != "" {
 		sp = append(sp, span{"filter: " + a.filterErr + "   ", statusCritical})
 	}
@@ -602,6 +604,30 @@ func (a *App) footer(ctx *microui.Context, info store.Info, busy time.Duration) 
 	if x := r.X + r.W - textW(help); x > end+2 {
 		ctx.DrawText(ctx.Style.Font, help, microui.Vec2{X: x, Y: r.Y}, colGrid.Lerp(colText2, 0.6))
 	}
+}
+
+// geoSpans shows the IP location lookups: resolved count, the queue, and
+// rate-limit waits or errors.
+func geoSpans() []span {
+	r := query.Geo()
+	if r == nil {
+		return nil
+	}
+	s := r.Stats()
+	c := statusGood
+	detail := query.Human(float64(s.Resolved)) + " located"
+	if s.Pending > 0 {
+		c = statusWarning
+		detail += fmt.Sprintf(", %s queued", query.Human(float64(s.Pending)))
+	}
+	if d := time.Until(s.Wait); d > 0 && s.Pending > 0 {
+		detail += fmt.Sprintf(" (rate limit, %s)", d.Round(time.Second))
+	}
+	sp := []span{{"● ", c}, {"geo ", colText}, {detail, colText2}}
+	if s.Err != "" {
+		sp = append(sp, span{" " + s.Err, statusSerious})
+	}
+	return append(sp, span{"   ", colText})
 }
 
 // chip is a flat, clickable label (tabs, window presets).
@@ -700,6 +726,8 @@ var examples = []string{
 	"path ~ \"^/api/\" and method in (POST, PUT) | tail",
 	"stats sum(bytes), count by ext",
 	"timeseries rate by method every 5m",
+	"top country",
+	"status = 404 | stats count, distinct(ip) by org",
 	"stats count by hour asc limit 24",
 }
 
@@ -791,6 +819,7 @@ Aggs:    count rate sum(f) avg(f) min(f) max(f) p50(f) p90(f) p95(f) p99(f) dist
 Fields:`)
 	names := []string{"ip", "host", "method", "path", "path1", "path2", "query", "uri", "status", "class", "bytes", "rt", "urt",
 		"referer", "refhost", "ua", "agent", "bot", "ext", "proto", "user", "source", "hour", "weekday", "depth", "line"}
+	names = append(names, query.GeoFields...)
 	for _, n := range names {
 		fmt.Fprintf(&b, "\n  %-8s %s", n, query.Fields[n].Doc())
 	}

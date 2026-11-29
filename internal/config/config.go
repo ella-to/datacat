@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"ella.to/datacat/internal/geo"
 	"ella.to/datacat/internal/query"
 	"ella.to/datacat/internal/source"
 )
@@ -22,6 +23,7 @@ type Config struct {
 	Backfill   int           `json:"backfill,omitempty"`    // default lines loaded per source before following (-1 = all)
 	Filter     string        `json:"filter,omitempty"`      // initial global filter, e.g. "bot = no"
 	Sources    []source.Spec `json:"sources,omitempty"`
+	Geo        *geo.Config   `json:"geo,omitempty"` // IP location lookups; off when absent
 	Tabs       []Tab         `json:"tabs,omitempty"`
 }
 
@@ -93,6 +95,14 @@ func (c *Config) Finish() error {
 	}
 	if len(c.Tabs) == 0 {
 		c.Tabs = DefaultTabs()
+		if c.Geo.Enabled() {
+			c.Tabs = append(c.Tabs, GeoTab())
+		}
+	}
+	if c.Geo != nil {
+		if err := c.Geo.Validate(); err != nil {
+			return err
+		}
 	}
 	if c.Window != "all" {
 		if _, err := query.ParseDuration(c.Window); err != nil {
@@ -236,6 +246,27 @@ func DefaultTabs() []Tab {
 	}
 }
 
+// GeoTab is added to the default dashboard when geo lookups are on.
+func GeoTab() Tab {
+	return Tab{Name: "Geo", Rows: []Row{
+		{Height: 7, Widgets: []Widget{
+			{Title: "Countries", Query: "stats distinct(country)"},
+			{Title: "Cities", Query: "stats distinct(city)"},
+			{Title: "Networks", Query: "stats distinct(asn)"},
+			{Title: "Unique IPs", Query: "stats distinct(ip)"},
+		}},
+		{Widgets: []Widget{
+			{Title: "Requests by country", Query: "timeseries by country limit 6", Width: 2},
+			{Title: "Top countries", Query: "top country 15"},
+		}},
+		{Widgets: []Widget{
+			{Title: "Top cities", Query: "top city 15"},
+			{Title: "Top networks", Query: "stats count, distinct(ip) by org limit 15"},
+			{Title: "Rising countries", Query: "trend country"},
+		}},
+	}}
+}
+
 // Example returns a commented-by-example config for "datacat init".
 func Example() *Config {
 	follow := true
@@ -251,6 +282,7 @@ func Example() *Config {
 			{Name: "local", Type: "file", Path: "./access.log", Follow: &follow},
 			{Name: "docker", Type: "command", Command: "docker logs -f --tail 1000 nginx 2>/dev/null"},
 		},
-		Tabs: DefaultTabs(),
+		Geo:  &geo.Config{Provider: "ip-api"},
+		Tabs: append(DefaultTabs(), GeoTab()),
 	}
 }

@@ -11,6 +11,7 @@
     { "name": "local", "type": "file", "path": "./logs/access.log*" },
     { "name": "docker", "type": "command", "command": "docker logs -f --tail 1000 nginx 2>/dev/null" }
   ],
+  "geo": { "provider": "ip-api" },
   "tabs": [
     {
       "name": "Overview",
@@ -36,6 +37,12 @@
             { "title": "Top paths", "query": "top path 20" },
             { "title": "Servers", "query": "stats count, pct(status >= 500), p95(rt) by source" },
             { "title": "Errors today", "query": "status >= 500 | top path", "window": "24h" }
+          ]
+        },
+        {
+          "widgets": [
+            { "title": "Visitors by country", "query": "timeseries by country limit 6", "width": 2 },
+            { "title": "Top networks", "query": "stats count, distinct(ip) by org limit 15" }
           ]
         }
       ]

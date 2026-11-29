@@ -1,6 +1,6 @@
 # datacat guide
 
-This guide covers three things in depth:
+This guide covers four things in depth:
 
 1. [Getting the data in](#1-getting-the-data-in): log formats, and why
    latency or domain widgets can be empty.
@@ -8,6 +8,8 @@ This guide covers three things in depth:
    aggregations and fields, with many examples.
 3. [The config file](#3-the-config-file-datacatjson): every option in
    `datacat.json`, with complete examples.
+4. [IP locations](#4-ip-locations): country, city and network fields from
+   a free lookup service.
 
 The [README](README.md) has the short version.
 
@@ -459,6 +461,7 @@ parsed as numbers, and lines with `-` are skipped:
 | `weekday` | 0 = Sunday … 6 (number) |
 | `source` | name of the source (handy when streaming several servers) |
 | `line` | the raw log line |
+| `country` `cc` `region` `city` `org` `asn` | client location and network, when [geo lookups](#4-ip-locations) are on |
 | *anything else* | an extra `log_format` variable of that name |
 
 ### Units
@@ -719,3 +722,106 @@ tab "Latency" widget "p50": at 6: p50 needs a field: p50(field)
 
 Broken widgets show their error in the dashboard too, and the rest keep
 working.
+
+---
+
+## 4. IP locations
+
+datacat can turn client IPs into a country, city and network owner. It's off
+by default, because it sends your visitors' IP addresses to a third-party
+lookup service. Turn it on in the config:
+
+```json
+{ "geo": { "provider": "ip-api" } }
+```
+
+or for one run with `-geo ip-api`. The built-in dashboard then gets a
+**Geo** tab, and these fields work in any query:
+
+| field | meaning |
+|---|---|
+| `country` | country name: `Germany` |
+| `cc` | ISO country code: `DE` |
+| `region` | region or state (ip-api only) |
+| `city` | city (ip-api only) |
+| `org` | ISP or organisation that owns the address |
+| `asn` | autonomous system: `AS3320` |
+
+```sh
+top country
+timeseries by country limit 6
+country != "United States" | top path
+status = 404 | stats count, distinct(ip) by org     # which networks scan you
+cc in (CN, RU) | stats count by asn
+```
+
+A record whose IP isn't located shows a placeholder, so it stays visible in
+tables instead of vanishing:
+
+| value | meaning |
+|---|---|
+| `(pending)` | queued, the answer hasn't arrived yet |
+| `(private)` | private, loopback or reserved address (10.x, 192.168.x, ::1, ...). Never sent anywhere |
+| `(unknown)` | not an IP, the service had no answer, or the provider doesn't supply this field |
+| `(geo off)` | there's no `geo` section in the config |
+
+### Staying inside the free tier
+
+datacat makes as few requests as it can:
+
+- **Lazy.** An IP is looked up only when a query reads one of the location
+  fields. With no geo widgets on screen, no requests are made.
+- **Deduplicated.** Each address goes into a pending set once, however many
+  requests it made, and is resolved once.
+- **Batched.** One request resolves up to 100 IPs on ip-api, or 1000 on
+  ipinfo.
+- **Paced.** Requests are spaced to the provider's free limit, and datacat
+  backs off when the service says the limit is used up (ip-api's `X-Rl` /
+  `X-Ttl` headers, or HTTP 429). It never hammers the service into a ban.
+- **Cached on disk.** Answers are kept for 30 days in your user cache
+  directory (`~/Library/Caches/datacat/` on macOS, `~/.cache/datacat/` on
+  Linux), so a restart doesn't spend the quota again.
+
+At ip-api's free rate (15 batches of 100 per minute) that's about 1,500 new
+IPs a minute. On a first run over a large log, the Geo tab fills in over a
+few minutes. The footer shows how many IPs are located and queued. `datacat
+query` waits for the lookups before it prints, with progress on stderr;
+Ctrl-C prints what's resolved so far.
+
+### Providers
+
+| provider | key | gives | free limit |
+|---|---|---|---|
+| `ip-api` | none | country, region, city, org, ASN | 15 requests/min × 100 IPs, non-commercial use only, plain HTTP |
+| `ip-api` + key | [pro](https://members.ip-api.com/) key | same, over HTTPS | paid: unlimited, commercial use OK |
+| `ipinfo` | free [IPinfo Lite](https://ipinfo.io/lite) token | country, org, ASN (no city) | no request quota, 1000 IPs per request |
+
+All options:
+
+```json
+"geo": {
+  "provider": "ip-api",
+  "key": "$GEO_KEY",
+  "rate_limit": 15,
+  "cache": "~/.cache/datacat/geo.json",
+  "cache_ttl": "30d"
+}
+```
+
+- **`provider`**: `ip-api`, `ipinfo` or `off`.
+- **`key`**: the API key or token. Write `"$NAME"` to read it from an
+  environment variable and keep it out of the file. Without a `key`, datacat
+  also reads `$DATACAT_GEO_KEY`. On ip-api, a key switches to the paid pro
+  endpoint.
+- **`rate_limit`**: requests per minute. The default is the provider's free
+  limit (15 for ip-api, 60 for ipinfo, 600 for ip-api pro).
+- **`cache`**: the cache file. `"off"` keeps answers in memory only.
+- **`cache_ttl`**: how long a cached answer is trusted (`30d`, `12h`).
+- **`url`**: overrides the endpoint, e.g. for a proxy or a test server.
+
+Each provider keeps its own cache file, since they don't return the same
+fields.
+
+Behind a load balancer or CDN, `$remote_addr` is the proxy, not the visitor.
+Fix that in nginx with `set_real_ip_from` and `real_ip_header` (the realip
+module), so the log records the real client.

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"ella.to/datacat/internal/config"
+	"ella.to/datacat/internal/geo"
 	"ella.to/datacat/internal/query"
 	"ella.to/datacat/internal/source"
 	"ella.to/datacat/internal/store"
@@ -80,6 +81,7 @@ type options struct {
 	max      int
 	filter   string
 	sudo     bool
+	geo      string
 }
 
 func newFlags(o *options) *flag.FlagSet {
@@ -91,6 +93,7 @@ func newFlags(o *options) *flag.FlagSet {
 	fs.IntVar(&o.max, "max", 0, "records kept in memory (default 500000)")
 	fs.StringVar(&o.filter, "filter", "", "initial global filter, e.g. 'bot = no'")
 	fs.BoolVar(&o.sudo, "sudo", false, "read remote files with sudo -n")
+	fs.StringVar(&o.geo, "geo", "", "IP location `provider`: ip-api (free, no key), ipinfo (needs a token), off. Keys come from the config or $DATACAT_GEO_KEY")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, usage)
 		fs.PrintDefaults()
@@ -148,6 +151,12 @@ func load(o *options, args []string) (*config.Config, error) {
 	if o.filter != "" {
 		cfg.Filter = o.filter
 	}
+	if o.geo != "" {
+		if cfg.Geo == nil {
+			cfg.Geo = &geo.Config{}
+		}
+		cfg.Geo.Provider = o.geo
+	}
 	for _, a := range args {
 		if a == "cmd:demo" {
 			cfg.Sources = append(cfg.Sources, source.Spec{Name: "demo", Type: "demo"})
@@ -200,6 +209,25 @@ func startSources(ctx context.Context, cfg *config.Config, st *store.Store, wg *
 	return runners, nil
 }
 
+// startGeo starts IP location lookups when the config asks for them and
+// makes the location fields use them. It returns nil when geo is off.
+func startGeo(ctx context.Context, cfg *config.Config, wg *sync.WaitGroup) (*geo.Resolver, error) {
+	if !cfg.Geo.Enabled() {
+		return nil, nil
+	}
+	r, err := geo.New(*cfg.Geo)
+	if err != nil {
+		return nil, err
+	}
+	query.SetGeo(r)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.Run(ctx)
+	}()
+	return r, nil
+}
+
 func dashboard(args []string) int {
 	var o options
 	fs := newFlags(&o)
@@ -223,7 +251,12 @@ func dashboard(args []string) int {
 	st := store.New(cfg.MaxRecords)
 	var wg sync.WaitGroup
 	runners, err := startSources(ctx, cfg, st, &wg)
+	if err == nil {
+		_, err = startGeo(ctx, cfg, &wg)
+	}
 	if err != nil {
+		cancel()
+		wg.Wait()
 		term.Close()
 		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
@@ -324,19 +357,30 @@ func runQuery(args []string) int {
 		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
+	// geo gets its own context and wait group: it must outlive the sources
+	// (it resolves after they finish) and save its cache before we exit
+	geoCtx, cancelGeo := context.WithCancel(context.Background())
+	var geoWG sync.WaitGroup
+	defer func() { cancelGeo(); geoWG.Wait() }()
+	resolver, err := startGeo(geoCtx, cfg, &geoWG)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "datacat:", err)
+		return 1
+	}
 	var filter query.Expr
 	if cfg.Filter != "" {
 		filter, _ = query.ParseFilter(cfg.Filter)
 	}
-	exec := func() {
+	run := func() *query.Result {
 		info := st.Info()
 		opt := query.Options{To: info.MaxT, Global: filter, Buckets: 60}
 		if o.window != "" && o.window != "all" {
 			d, _ := query.ParseDuration(o.window)
 			opt.From = info.MaxT - int64(d)
 		}
-		printResult(q, query.Exec(st, q, opt))
+		return query.Exec(st, q, opt)
 	}
+	exec := func() { printResult(q, run()) }
 	if !follow {
 		done := make(chan struct{})
 		go func() { wg.Wait(); close(done) }()
@@ -357,6 +401,10 @@ func runQuery(args []string) int {
 				fmt.Fprintf(os.Stderr, "%s: %d lines did not parse (format %q), e.g.\n  %s\n", s.Name, s.Bad, cfg.Format, s.BadSample)
 			}
 		}
+		if resolver != nil {
+			run() // queues the IPs the query needs located
+			waitGeo(ctx, resolver)
+		}
 		exec()
 		return 0
 	}
@@ -370,6 +418,37 @@ func runQuery(args []string) int {
 			fmt.Print("\033[H\033[2J")
 			exec()
 		}
+	}
+}
+
+// waitGeo blocks until every queued IP is resolved, reporting progress on
+// stderr. Ctrl-C stops waiting; the result then shows "(pending)" rows.
+func waitGeo(ctx context.Context, r *geo.Resolver) {
+	t := time.NewTicker(200 * time.Millisecond)
+	defer t.Stop()
+	start, last := time.Now(), time.Time{}
+	for !r.Idle() {
+		select {
+		case <-ctx.Done():
+			fmt.Fprintln(os.Stderr, "\ngeo: interrupted, printing what is resolved")
+			return
+		case <-t.C:
+		}
+		if time.Since(start) > time.Second && time.Since(last) > 2*time.Second {
+			last = time.Now()
+			s := r.Stats()
+			msg := fmt.Sprintf("geo: %d IPs left to locate via %s (%d resolved)", s.Pending, s.Provider, s.Resolved)
+			if s.Err != "" {
+				msg += ": " + s.Err
+			}
+			if d := time.Until(s.Wait); d > 0 {
+				msg += fmt.Sprintf(", rate limited for %s", d.Round(time.Second))
+			}
+			fmt.Fprintf(os.Stderr, "\r\033[K%s", msg)
+		}
+	}
+	if !last.IsZero() {
+		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
 }
 

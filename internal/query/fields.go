@@ -3,8 +3,10 @@ package query
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"ella.to/datacat/internal/geo"
 	"ella.to/datacat/internal/logparse"
 )
 
@@ -72,6 +74,47 @@ var Fields = map[string]fieldDef{
 	}),
 	"path1": strField("first path segment, /api/users/7 -> /api", func(r *logparse.Record) string { return pathPrefix(r.Path, 1) }),
 	"path2": strField("first two path segments, /api/users/7 -> /api/users", func(r *logparse.Record) string { return pathPrefix(r.Path, 2) }),
+
+	"country": geoField("country of the client IP (needs \"geo\" in the config)", func(l *geo.Location) string { return l.Country }),
+	"cc":      geoField("ISO country code of the client IP: US, DE, ...", func(l *geo.Location) string { return l.CC }),
+	"region":  geoField("region / state of the client IP (ip-api only)", func(l *geo.Location) string { return l.Region }),
+	"city":    geoField("city of the client IP (ip-api only)", func(l *geo.Location) string { return l.City }),
+	"org":     geoField("ISP or organisation owning the client IP", func(l *geo.Location) string { return l.Org }),
+	"asn":     geoField("autonomous system of the client IP: AS15169, ...", func(l *geo.Location) string { return l.ASN }),
+}
+
+// geoResolver backs the location fields; nil until SetGeo.
+var geoResolver atomic.Pointer[geo.Resolver]
+
+// SetGeo installs the resolver used by country, city and the other location
+// fields. With none installed they read "(geo off)".
+func SetGeo(r *geo.Resolver) { geoResolver.Store(r) }
+
+// Geo returns the installed resolver, or nil.
+func Geo() *geo.Resolver { return geoResolver.Load() }
+
+// GeoFields are the location field names, for help text.
+var GeoFields = []string{"country", "cc", "region", "city", "org", "asn"}
+
+// geoField reads a location attribute of the record's IP. Unresolved IPs get
+// a placeholder that groups them visibly in top/stats instead of vanishing.
+func geoField(doc string, f func(l *geo.Location) string) fieldDef {
+	return strField(doc, func(r *logparse.Record) string {
+		loc, st := geoResolver.Load().Lookup(r.IP)
+		switch st {
+		case geo.Off:
+			return "(geo off)"
+		case geo.Pending:
+			return "(pending)"
+		case geo.Private:
+			return "(private)"
+		case geo.Resolved:
+			if v := f(&loc); v != "" {
+				return v
+			}
+		}
+		return "(unknown)"
+	})
 }
 
 // Doc describes the field.
