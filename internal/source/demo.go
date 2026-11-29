@@ -148,13 +148,28 @@ func (r *Runner) runDemo(ctx context.Context) error {
 	}
 }
 
-// DemoLines returns n synthetic log lines ending now (for tests and docs).
+// DemoLines returns n synthetic log lines spread over span and ending now
+// (for tests and docs). Their density follows the same traffic wave as the
+// live demo.
 func DemoLines(n int, span time.Duration) []string {
 	g := newDemoGen()
-	now := time.Now()
+	start := time.Now().Add(-span)
+	// cumulative expected requests per second of the span, inverted below to
+	// place line i where i/n of the traffic has happened
+	secs := max(int(span/time.Second), 1)
+	cum := make([]float64, secs+1)
+	for s := range secs {
+		cum[s+1] = cum[s] + g.rate(start.Add(time.Duration(s)*time.Second))
+	}
 	out := make([]string, n)
+	j := 0
 	for i := range n {
-		out[i] = g.line(now.Add(-span + span*time.Duration(i)/time.Duration(n)))
+		target := cum[secs] * float64(i) / float64(n)
+		for j < secs-1 && cum[j+1] < target {
+			j++
+		}
+		frac := (target - cum[j]) / (cum[j+1] - cum[j])
+		out[i] = g.line(start.Add(time.Duration((float64(j) + frac) * float64(time.Second))))
 	}
 	return out
 }

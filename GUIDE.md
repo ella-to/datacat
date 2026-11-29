@@ -2,7 +2,7 @@
 
 This guide covers four things in depth:
 
-1. [Getting the data in](#1-getting-the-data-in): log formats, and why
+1. [Getting the data in](#1-getting-the-data-in): sources, log formats, and why
    latency or domain widgets can be empty.
 2. [The query language](#2-the-query-language): filters, stages,
    aggregations and fields, with many examples.
@@ -233,6 +233,29 @@ The common ones:
   parsed.
 - `datacat query 'tail 5' access.log` shows the lines datacat actually
   read.
+
+### Sources
+
+| argument | what it does |
+|---|---|
+| `access.log`, `/var/log/nginx/access.log*` | local file or glob. `.gz` rotations load first (oldest first), then the live file is followed through rotation and truncation |
+| `user@host:/path` or `ssh://user@host:2222/path` | runs `ssh host tail -n N -F /path` and reconnects with backoff. Hosts from `~/.ssh/config` work, and so do jump hosts and agents |
+| `cmd:docker logs -f --tail 1000 nginx` | any command that writes log lines to stdout |
+
+SSH runs with `BatchMode=yes` because the terminal belongs to the UI, so you
+need key or agent auth. If the log is root-only, pass `-sudo` (it runs
+`sudo -n tail ...`, so the user needs passwordless sudo for `tail`), or add
+your user to the `adm` group.
+
+Pass several sources to merge them into one dashboard; the `source` field
+tells them apart (`stats count, p95(rt) by source`).
+
+Flags: `-n` lines to backfill per source (default: up to `max`, `-1` = all),
+`-max` records kept in memory (default 500k), `-window`, `-filter`, `-format`,
+`-sudo`, `-geo`, `-c`.
+
+Time windows end at the newest record, not the wall clock. That way a log
+from last week still shows up, and a live log behaves like "the last hour".
 
 ---
 
