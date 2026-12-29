@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 DATACAT_SHOTS="$tmp" go test ./internal/ui -run '^TestScreenshots$' -count=1 >/dev/null
 mkdir -p "$out"
 # the shots the README uses; the test renders every tab
-for name in overview errors performance geo explore; do
+for name in overview errors performance geo report explore; do
 	f="$tmp/$name.html"
 	"$chrome" --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
 		--default-background-color=00000000 --window-size=1520,1060 \

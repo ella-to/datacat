@@ -9,11 +9,13 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"ella.to/datacat/internal/clipboard"
 	"ella.to/datacat/internal/config"
 	"ella.to/datacat/internal/query"
 	"ella.to/datacat/internal/source"
@@ -32,6 +34,9 @@ type view struct {
 	widths  map[*config.Widget]int
 	paused  bool
 	zoom    [2]int64 // absolute unix-ns range picked on a chart; zero: follow window
+
+	report   bool   // the Report tab is open: write the report too
+	filterBy string // filter's source text, for the report's heading
 }
 
 // App is the dashboard.
@@ -65,8 +70,16 @@ type App struct {
 	widths map[*config.Widget]int            // measured this frame
 	kick   chan struct{}
 
+	mcpURL   string // "" when the MCP server is off
+	mcpCalls func() uint64
+
+	copyText func(string) (viaTerminal bool, err error)
+	copied   string // outcome of the last copy, shown on the Report tab
+	copiedAt time.Time
+
 	mu      sync.Mutex
 	view    view
+	report  []string // the Report tab's text, by line
 	results map[*config.Widget]*query.Result
 	busy    time.Duration // last worker pass duration
 }
@@ -76,13 +89,15 @@ func New(cfg *config.Config, st *store.Store, runners []*source.Runner, size fun
 	refresh, _ := query.ParseDuration(cfg.Refresh)
 	a := &App{
 		cfg: cfg, store: st, runners: runners, size: size, quit: quit,
-		refresh: refresh,
-		colors:  map[*config.Widget]map[string]int{},
-		widths:  map[*config.Widget]int{},
-		kick:    make(chan struct{}, 1),
-		results: map[*config.Widget]*query.Result{},
+		refresh:  refresh,
+		colors:   map[*config.Widget]map[string]int{},
+		widths:   map[*config.Widget]int{},
+		kick:     make(chan struct{}, 1),
+		results:  map[*config.Widget]*query.Result{},
+		copyText: func(s string) (bool, error) { return clipboard.Copy(s, os.Stdout) },
 	}
 	a.tabs = append(a.tabs, cfg.Tabs...)
+	a.tabs = append(a.tabs, config.Tab{Name: "Report"})
 	a.tabs = append(a.tabs, config.Tab{Name: "Explore", Rows: []config.Row{{Widgets: []config.Widget{{Title: "Result"}}}}})
 	a.explore = &a.tabs[len(a.tabs)-1].Rows[0].Widgets[0]
 	a.win = 2
@@ -93,10 +108,14 @@ func New(cfg *config.Config, st *store.Store, runners []*source.Runner, size fun
 	}
 	a.filterText = cfg.Filter
 	f, _ := query.ParseFilter(cfg.Filter)
-	a.view = view{filter: f, window: windowDur(windows[a.win]), widths: map[*config.Widget]int{}}
+	a.view = view{filter: f, filterBy: cfg.Filter, window: windowDur(windows[a.win]), widths: map[*config.Widget]int{}}
 	a.view.widgets = tabWidgets(&a.tabs[0])
 	return a
 }
+
+// SetMCP tells the dashboard that an MCP server runs at url, so it can show
+// how to connect and how many calls it served.
+func (a *App) SetMCP(url string, calls func() uint64) { a.mcpURL, a.mcpCalls = url, calls }
 
 func windowDur(s string) time.Duration {
 	if s == "all" {
@@ -135,6 +154,7 @@ func (a *App) Work(ctx context.Context) {
 	t := time.NewTicker(a.refresh)
 	defer t.Stop()
 	var lastGen, lastVer, lastGeo uint64 = ^uint64(0), ^uint64(0), ^uint64(0)
+	var nextReport time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -154,33 +174,53 @@ func (a *App) Work(ctx context.Context) {
 		if v.paused && v.gen == lastGen || v.gen == lastGen && info.Version == lastVer && geoVer == lastGeo {
 			continue
 		}
+		if v.report && v.gen == lastGen && time.Now().Before(nextReport) {
+			continue
+		}
 		start := time.Now()
 		out := make(map[*config.Widget]*query.Result, len(v.widgets))
 		for _, w := range v.widgets {
 			if w.Compiled == nil {
 				continue
 			}
-			o := query.Options{To: info.MaxT, Global: v.filter, Buckets: max(widths[w], 10)}
+			o := query.Options{Global: v.filter, Buckets: max(widths[w], 10)}
 			win := v.window
 			if w.Win != 0 {
 				win = w.Win
 			}
-			switch {
-			case v.zoom[1] != 0:
-				o.From, o.To = v.zoom[0], v.zoom[1]
-			case win > 0:
-				o.From = info.MaxT - int64(win)
-			}
+			o.From, o.To = v.span(win, info)
 			out[w] = query.Exec(a.store, w.Compiled, o)
+		}
+		var rep []string
+		if v.report {
+			rep = a.buildReport(v, info)
+			if info.Len > 0 {
+				nextReport = time.Now().Add(reportEvery)
+			}
 		}
 		a.mu.Lock()
 		for k, r := range out {
 			a.results[k] = r
 		}
+		if rep != nil {
+			a.report = rep
+		}
 		a.busy = time.Since(start)
 		a.mu.Unlock()
 		lastGen, lastVer, lastGeo = v.gen, info.Version, geoVer
 	}
+}
+
+// span is the time range to query for a window ending at the newest record,
+// unless a zoom pins it.
+func (v *view) span(win time.Duration, info store.Info) (from, to int64) {
+	switch {
+	case v.zoom[1] != 0:
+		return v.zoom[0], v.zoom[1]
+	case win > 0:
+		return info.MaxT - int64(win), info.MaxT
+	}
+	return 0, info.MaxT
 }
 
 // ---- styling ---------------------------------------------------------------
@@ -257,9 +297,12 @@ func (a *App) UI(ctx *microui.Context) {
 
 	bodyTop := top + 2 + sp
 	bodyBottom := bottom - 1 - sp // keep the footer row
-	if a.isExplore() {
+	switch {
+	case a.isExplore():
 		a.exploreTab(ctx, results, bodyBottom-bodyTop)
-	} else {
+	case a.isReport():
+		a.reportTab(ctx, bodyBottom-bodyTop)
+	default:
 		a.tabBody(ctx, &a.tabs[a.active], results, bodyBottom-bodyTop)
 	}
 
@@ -270,7 +313,10 @@ func (a *App) UI(ctx *microui.Context) {
 	a.syncWidths()
 }
 
-func (a *App) isExplore() bool { return a.active == len(a.tabs)-1 }
+// the last two tabs are built in, after the configured ones
+func (a *App) reportIndex() int { return len(a.tabs) - 2 }
+func (a *App) isReport() bool   { return a.active == a.reportIndex() }
+func (a *App) isExplore() bool  { return a.active == len(a.tabs)-1 }
 
 // syncWidths tells the worker about chart widths that changed this frame.
 func (a *App) syncWidths() {
@@ -299,7 +345,8 @@ func (a *App) setTab(i int) {
 	a.active = i
 	a.drag.w = nil
 	ws := tabWidgets(&a.tabs[i])
-	a.update(func(v *view) { v.widgets = ws })
+	report := a.isReport()
+	a.update(func(v *view) { v.widgets, v.report = ws, report })
 }
 
 func (a *App) setWindow(i int) {
@@ -349,7 +396,8 @@ func (a *App) applyFilter() {
 		return
 	}
 	a.filterErr = ""
-	a.update(func(v *view) { v.filter = f })
+	src := strings.TrimSpace(a.filterText)
+	a.update(func(v *view) { v.filter, v.filterBy = f, src })
 }
 
 // drill narrows the global filter to field = value (a click on a table row).
@@ -414,6 +462,10 @@ func (a *App) keys(ctx *microui.Context) {
 		case r == 'e':
 			a.setTab(len(a.tabs) - 1)
 			ctx.SetFocus(a.queryID)
+		case r == 'r':
+			a.setTab(a.reportIndex())
+		case r == 'c' && a.isReport():
+			a.copyReport()
 		case r == 'w' || r == ']':
 			a.setWindow(a.win + 1)
 		case r == 'W' || r == '[':
@@ -442,7 +494,10 @@ func (a *App) headerRow(ctx *microui.Context, info store.Info) {
 	for i, t := range a.tabs[:min(len(a.tabs), 14)] {
 		ctx.PushID(i)
 		label := fmt.Sprintf("%d %s", (i+1)%10, t.Name)
-		if i == len(a.tabs)-1 {
+		switch i {
+		case a.reportIndex():
+			label = "r " + t.Name
+		case len(a.tabs) - 1:
 			label = "0 " + t.Name
 		}
 		if chip(ctx, label, i == a.active) {
@@ -596,11 +651,14 @@ func (a *App) footer(ctx *microui.Context, info store.Info, busy time.Duration) 
 		sp = append(sp, span{"   ", colText})
 	}
 	sp = append(sp, geoSpans()...)
+	if a.mcpURL != "" {
+		sp = append(sp, span{"● ", statusGood}, span{"mcp ", colText}, span{fmt.Sprintf("%d calls   ", a.mcpCalls()), colText2})
+	}
 	if a.filterErr != "" {
 		sp = append(sp, span{"filter: " + a.filterErr + "   ", statusCritical})
 	}
 	end := drawSpans(ctx, r.X, r.Y, r.X+r.W, sp)
-	help := fmt.Sprintf("1-9 tabs  / filter  e explore  w window  drag chart to zoom  z unzoom  p pause  q quit   %s", busy.Round(time.Millisecond))
+	help := fmt.Sprintf("1-9 tabs  / filter  e explore  r report  w window  drag chart to zoom  z unzoom  p pause  q quit   %s", busy.Round(time.Millisecond))
 	if x := r.X + r.W - textW(help); x > end+2 {
 		ctx.DrawText(ctx.Style.Font, help, microui.Vec2{X: x, Y: r.Y}, colGrid.Lerp(colText2, 0.6))
 	}
@@ -783,7 +841,7 @@ func (a *App) exploreHelp(ctx *microui.Context) {
 		ctx.PopID()
 	}
 	ctx.Label("")
-	for _, line := range strings.Split(helpText(), "\n") {
+	for _, line := range strings.Split(query.Help(), "\n") {
 		ctx.Label(line)
 	}
 	for _, rn := range a.runners {
@@ -805,24 +863,4 @@ func reversed(s []string) []string {
 		out[len(s)-1-i] = v
 	}
 	return out
-}
-
-func helpText() string {
-	var b strings.Builder
-	b.WriteString(`Syntax:  [filter] [| filter] [| stage]
-Filters: field = value   != > >= < <=   ~ regex   !~   in (a, b)   status = 5xx   path = "/api/*"
-         rt > 300ms   bytes > 1MB   bare words search the raw line   and / or / not / ( )
-Stages:  count [by f] · top f [N] · stats agg, agg [by f] [limit N] [asc]
-         timeseries [agg] [by f] [every 1m] [limit N] · trend f [down] [N] · tail [N]
-Aggs:    count rate sum(f) avg(f) min(f) max(f) p50(f) p90(f) p95(f) p99(f) distinct(f) pct(condition)
-
-Fields:`)
-	names := []string{"ip", "host", "method", "path", "path1", "path2", "query", "uri", "status", "class", "bytes", "rt", "urt",
-		"referer", "refhost", "ua", "agent", "bot", "ext", "proto", "user", "source", "hour", "weekday", "depth", "line"}
-	names = append(names, query.GeoFields...)
-	for _, n := range names {
-		fmt.Fprintf(&b, "\n  %-8s %s", n, query.Fields[n].Doc())
-	}
-	b.WriteString("\n  (any other $variable in your log_format is a field too, e.g. http_x_forwarded_for)")
-	return b.String()
 }

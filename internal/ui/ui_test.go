@@ -185,3 +185,31 @@ func TestDragOnChartZooms(t *testing.T) {
 		t.Fatal("z did not reset zoom")
 	}
 }
+
+func TestReportTab(t *testing.T) {
+	h := newHarness(t, 160, 48, &config.Config{Window: "1h", Filter: "host = api.example.com"})
+	h.app.SetMCP("http://127.0.0.1:7332/mcp", func() uint64 { return 3 })
+	var got string
+	h.app.copyText = func(s string) (bool, error) { got = s; return false, nil }
+	h.ctx.InputText("r")
+	h.frame()
+	for deadline := time.Now().Add(20 * time.Second); h.app.reportText() == nil && time.Now().Before(deadline); {
+		h.settle()
+	}
+	h.frame() // the report may have arrived after the last one
+	txt := h.dump("report")
+	for _, want := range []string{"# Access log report", "(1h0m0s)", "Filter: host = api.example.com", "claude mcp add --transport http datacat http://127.0.0.1:7332/mcp", "mcp 3 calls"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("missing %q\n%s", want, txt)
+		}
+	}
+	h.ctx.InputText("c")
+	h.frame()
+	if !strings.HasPrefix(got, "# Access log report") || !strings.Contains(got, "## Latest 5xx log lines") {
+		t.Errorf("copied %.200q", got)
+	}
+	h.frame()
+	if txt := h.term.Text(); !strings.Contains(txt, "copied ") {
+		t.Error("no feedback after copying\n" + txt)
+	}
+}

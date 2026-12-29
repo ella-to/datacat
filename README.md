@@ -36,6 +36,9 @@ datacat deploy@web1:/var/log/nginx/access.log   # a real server, over ssh
 - **Shows where traffic comes from.** Optional country, city and network
   lookups through free services. Each IP is looked up once, in batches, and
   cached, so you stay inside the free tier.
+- **Works with your LLM.** Start it with `-mcp` and Claude, or any other MCP
+  client, can query the live data and look for problems. Or copy the Report
+  tab into a chat.
 - **Scriptable.** The same queries run from the shell for cron reports and
   quick checks: `datacat query 'status = 404 | top ip' access.log`.
 - **Fast.** Half a million requests in memory, a full dashboard pass in about
@@ -51,6 +54,10 @@ datacat deploy@web1:/var/log/nginx/access.log   # a real server, over ssh
   <tr>
     <td width="50%"><img src="docs/img/geo.png" alt="Geo tab"><br><b>Geo:</b> requests by country, city and network.</td>
     <td width="50%"><img src="docs/img/explore.png" alt="Explore tab"><br><b>Explore:</b> type any query and get a table or a chart.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/report.png" alt="Report tab"><br><b>Report:</b> everything summarized as text, one key to copy it into an LLM.</td>
+    <td width="50%"></td>
   </tr>
 </table>
 
@@ -82,6 +89,7 @@ access_log /var/log/nginx/access.log datacat;
 | drag on a chart | zoom into that time range (`z` to reset) |
 | `w` / `W` | time window: 5m … 7d, all |
 | `e` | Explore: run any query |
+| `r` | Report: a text summary of everything (`c` copies it) |
 | `p`, `q` | pause, quit |
 
 ## Queries
@@ -102,6 +110,30 @@ country != "United States" | top city             # with geo lookups on
 How a widget looks follows from its query: `count` becomes a big number,
 `top` and `stats … by` become tables, `timeseries` becomes a chart, and
 `tail` shows log lines.
+
+## Let an LLM investigate
+
+```sh
+datacat -mcp deploy@web1:/var/log/nginx/access.log
+```
+
+In another terminal, tell Claude Code about it once, then ask:
+
+```sh
+claude mcp add --transport http datacat http://127.0.0.1:7332/mcp
+claude "connect to datacat, investigate my server and tell me about any problems"
+```
+
+Any MCP client that speaks streamable HTTP works with the same URL. It can
+only read, and only this machine can reach it by default. Without MCP, pipe
+the summary instead:
+
+```sh
+datacat report -window 24h access.log | claude -p "what is wrong with my server?"
+```
+
+Log data, client IPs included, goes to the LLM you connect.
+[More in the guide](GUIDE.md#5-using-an-llm).
 
 ## Your own dashboards
 
@@ -132,6 +164,7 @@ Performance and Geo tabs.
 - the full query language and every field
 - every config option
 - IP location providers and their free limits
+- the report, the MCP tools and securing them
 
 ## How it works
 

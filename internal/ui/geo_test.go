@@ -27,11 +27,11 @@ func TestGeoTab(t *testing.T) {
 	defer query.SetGeo(nil)
 
 	h := newHarness(t, 160, 48, &config.Config{Window: "all", Geo: gc})
-	last := h.app.tabs[len(h.app.tabs)-2]
+	last := h.app.tabs[h.app.reportIndex()-1]
 	if last.Name != "Geo" {
 		t.Fatalf("geo tab not added: last tab %q", last.Name)
 	}
-	h.app.setTab(len(h.app.tabs) - 2)
+	h.app.setTab(h.app.reportIndex() - 1)
 	h.settle()
 	txt := h.dump("Geo")
 	for _, want := range []string{"Top countries", "(pending)", "geo ", "queued"} {

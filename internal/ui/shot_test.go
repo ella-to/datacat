@@ -63,7 +63,7 @@ func TestScreenshots(t *testing.T) {
 		}
 	}
 	// visit the Geo tab first so every shot's footer shows IPs located
-	h.app.setTab(len(h.app.tabs) - 2)
+	h.app.setTab(h.app.reportIndex() - 1)
 	h.settle()
 	for i, tab := range h.app.tabs[:len(h.app.tabs)-1] {
 		h.app.setTab(i)
