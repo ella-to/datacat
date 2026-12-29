@@ -5,13 +5,16 @@
 //	datacat deploy@web1:/var/log/nginx/access.log
 //	datacat -c datacat.json
 //	datacat demo
+//	datacat -mcp access.log
 //	datacat query 'status >= 500 | top path' access.log
+//	datacat report access.log
 //	datacat init > datacat.json
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -24,7 +27,9 @@ import (
 
 	"ella.to/datacat/internal/config"
 	"ella.to/datacat/internal/geo"
+	"ella.to/datacat/internal/mcpserver"
 	"ella.to/datacat/internal/query"
+	"ella.to/datacat/internal/report"
 	"ella.to/datacat/internal/source"
 	"ella.to/datacat/internal/store"
 	"ella.to/datacat/internal/ui"
@@ -38,6 +43,8 @@ usage:
   datacat demo                     dashboard over synthetic live traffic
   datacat query [flags] QUERY [source ...]
                                    run one query and print the result
+  datacat report [flags] [source ...]
+                                   print a text summary, e.g. to give to an LLM
   datacat init                     print an example config
   datacat check -c FILE            validate a config
 
@@ -62,11 +69,15 @@ func main() {
 			os.Exit(check(os.Args[2:]))
 		case "query", "q":
 			os.Exit(runQuery(os.Args[2:]))
+		case "report":
+			os.Exit(runReport(os.Args[2:]))
 		case "demo":
 			os.Args = append([]string{os.Args[0], "cmd:demo"}, os.Args[2:]...)
 		case "help", "-h", "--help":
 			fmt.Fprint(os.Stderr, usage)
-			newFlags(&options{}).PrintDefaults()
+			fs := newFlags(&options{})
+			mcpFlag(fs, &options{})
+			fs.PrintDefaults()
 			return
 		}
 	}
@@ -82,6 +93,20 @@ type options struct {
 	filter   string
 	sudo     bool
 	geo      string
+	mcp      bool
+	mcpAddr  string
+}
+
+// mcpFlag adds -mcp, which only the dashboard has. It works with and without
+// a value.
+func mcpFlag(fs *flag.FlagSet, o *options) {
+	fs.BoolFunc("mcp", "let LLM tools query the dashboard over MCP at http://"+mcpserver.DefaultAddr+"/mcp; -mcp=PORT or -mcp=HOST:PORT listens elsewhere. If $DATACAT_MCP_TOKEN is set, clients must send it as a bearer token", func(v string) error {
+		o.mcp, o.mcpAddr = v != "false", v
+		if v == "true" {
+			o.mcpAddr = ""
+		}
+		return nil
+	})
 }
 
 func newFlags(o *options) *flag.FlagSet {
@@ -231,6 +256,7 @@ func startGeo(ctx context.Context, cfg *config.Config, wg *sync.WaitGroup) (*geo
 func dashboard(args []string) int {
 	var o options
 	fs := newFlags(&o)
+	mcpFlag(fs, &o)
 	rest, err := parseFlags(fs, args)
 	if err != nil {
 		return 2
@@ -254,6 +280,13 @@ func dashboard(args []string) int {
 	if err == nil {
 		_, err = startGeo(ctx, cfg, &wg)
 	}
+	var srv *mcpserver.Server
+	if err == nil && o.mcp {
+		srv, err = mcpserver.New(mcpserver.Config{
+			Addr: o.mcpAddr, Token: os.Getenv("DATACAT_MCP_TOKEN"), Title: cfg.Title, Filter: cfg.Filter,
+			Store: st, Sources: func() []source.Snapshot { return ui.Snapshots(runners) },
+		})
+	}
 	if err != nil {
 		cancel()
 		wg.Wait()
@@ -262,6 +295,15 @@ func dashboard(args []string) int {
 		return 1
 	}
 	app := ui.New(cfg, st, runners, term.Size, cancel)
+	var mcpErr error
+	if srv != nil {
+		app.SetMCP(srv.URL(), srv.Calls)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mcpErr = srv.Run(ctx)
+		}()
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -270,7 +312,7 @@ func dashboard(args []string) int {
 	err = renderer.Run(term, app.UI, renderer.WithFPS(15), renderer.WithContext(ctx), renderer.WithSetup(app.Setup))
 	cancel()
 	wg.Wait()
-	if err != nil {
+	if err = errors.Join(err, mcpErr); err != nil {
 		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
@@ -338,6 +380,44 @@ func runQuery(args []string) int {
 		fmt.Fprintln(os.Stderr, "datacat:", err)
 		return 1
 	}
+	return process(&o, cfg, follow, func(st *store.Store, _ []*source.Runner, opt query.Options, print bool) {
+		if res := query.Exec(st, q, opt); print {
+			printResult(q, res)
+		}
+	})
+}
+
+// runReport loads the sources without following them and prints the same
+// summary as the dashboard's Report tab.
+func runReport(args []string) int {
+	var o options
+	fs := newFlags(&o)
+	rest, err := parseFlags(fs, args)
+	if err != nil {
+		return 2
+	}
+	if o.backfill == 0 {
+		o.backfill = -1
+	}
+	cfg, err := load(&o, rest)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "datacat:", err)
+		return 1
+	}
+	return process(&o, cfg, false, func(st *store.Store, runners []*source.Runner, opt query.Options, print bool) {
+		text := report.Build(st, report.Options{
+			Title: cfg.Title, From: opt.From, To: opt.To, Filter: opt.Global, FilterBy: cfg.Filter, Sources: ui.Snapshots(runners),
+		})
+		if print {
+			fmt.Print(text)
+		}
+	})
+}
+
+// process loads the sources and calls compute on the records: once they are
+// read completely or, with follow, every refresh. With geo on, compute first
+// runs without printing, to queue the IPs it needs located.
+func process(o *options, cfg *config.Config, follow bool, compute func(st *store.Store, runners []*source.Runner, opt query.Options, print bool)) int {
 	if !follow {
 		f := false
 		for i := range cfg.Sources {
@@ -371,16 +451,15 @@ func runQuery(args []string) int {
 	if cfg.Filter != "" {
 		filter, _ = query.ParseFilter(cfg.Filter)
 	}
-	run := func() *query.Result {
+	run := func(print bool) {
 		info := st.Info()
 		opt := query.Options{To: info.MaxT, Global: filter, Buckets: 60}
 		if o.window != "" && o.window != "all" {
 			d, _ := query.ParseDuration(o.window)
 			opt.From = info.MaxT - int64(d)
 		}
-		return query.Exec(st, q, opt)
+		compute(st, runners, opt, print)
 	}
-	exec := func() { printResult(q, run()) }
 	if !follow {
 		done := make(chan struct{})
 		go func() { wg.Wait(); close(done) }()
@@ -402,10 +481,10 @@ func runQuery(args []string) int {
 			}
 		}
 		if resolver != nil {
-			run() // queues the IPs the query needs located
+			run(false)
 			waitGeo(ctx, resolver)
 		}
-		exec()
+		run(true)
 		return 0
 	}
 	t := time.NewTicker(2 * time.Second)
@@ -416,7 +495,7 @@ func runQuery(args []string) int {
 			return 0
 		case <-t.C:
 			fmt.Print("\033[H\033[2J")
-			exec()
+			run(true)
 		}
 	}
 }
@@ -462,53 +541,22 @@ func hasDemo(cfg *config.Config) bool {
 }
 
 func printResult(q *query.Query, r *query.Result) {
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', tabwriter.AlignRight)
-	defer tw.Flush()
-	st := q.Stage
-	switch r.Kind {
-	case query.StageTail:
+	if r.Kind == query.StageTail {
 		for i := len(r.Lines) - 1; i >= 0; i-- {
 			fmt.Println(r.Lines[i].Raw)
 		}
-	case query.StageStats:
-		if st.By == "" {
-			for i, c := range r.Cols {
-				fmt.Fprintf(tw, "%s\t%s\t\n", c, query.FormatValue(r.Rows[0].Vals[i], st.Aggs[i].Unit("")))
-			}
-			break
-		}
-		fmt.Fprintf(tw, "%s\t%s\t\n", st.By, strings.Join(r.Cols, "\t"))
-		for _, row := range r.Rows {
-			vals := make([]string, len(row.Vals))
-			for i, v := range row.Vals {
-				vals[i] = query.FormatValue(v, st.Aggs[i].Unit(""))
-			}
-			fmt.Fprintf(tw, "%s\t%s\t\n", row.Key, strings.Join(vals, "\t"))
-		}
-		if r.Groups > len(r.Rows) {
-			fmt.Fprintf(tw, "(%d more)\t\n", r.Groups-len(r.Rows))
-		}
-	case query.StageTrend:
-		fmt.Fprintf(tw, "%s\tnow\tbefore\tchange\t\n", st.By)
-		for _, row := range r.Rows {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t\n", row.Key, query.Human(row.Vals[0]), query.Human(row.Vals[1]), query.FormatValue(row.Vals[2], "percent"))
-		}
-	case query.StageTimeseries:
-		names := make([]string, len(r.Series))
-		for i, s := range r.Series {
-			names[i] = s.Name
-		}
-		fmt.Fprintf(tw, "time\t%s\t\n", strings.Join(names, "\t"))
-		if len(r.Series) == 0 {
-			break
-		}
-		for b := range r.Series[0].Vals {
-			vals := make([]string, len(r.Series))
-			for i, s := range r.Series {
-				vals[i] = query.FormatValue(s.Vals[b], st.Aggs[0].Unit(""))
-			}
-			t := time.Unix(0, r.From+int64(b)*r.Step)
-			fmt.Fprintf(tw, "%s\t%s\t\n", t.Format("2006-01-02 15:04:05"), strings.Join(vals, "\t"))
-		}
+		return
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', tabwriter.AlignRight)
+	defer tw.Flush()
+	header, rows := query.Table(q, r, query.FormatValue)
+	if header != nil {
+		fmt.Fprintf(tw, "%s\t\n", strings.Join(header, "\t"))
+	}
+	for _, row := range rows {
+		fmt.Fprintf(tw, "%s\t\n", strings.Join(row, "\t"))
+	}
+	if r.Kind == query.StageStats && r.Groups > len(r.Rows) {
+		fmt.Fprintf(tw, "(%d more)\t\n", r.Groups-len(r.Rows))
 	}
 }

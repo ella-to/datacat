@@ -1,6 +1,6 @@
 # datacat guide
 
-This guide covers four things in depth:
+This guide covers five things in depth:
 
 1. [Getting the data in](#1-getting-the-data-in): sources, log formats, and why
    latency or domain widgets can be empty.
@@ -10,6 +10,7 @@ This guide covers four things in depth:
    `datacat.json`, with complete examples.
 4. [IP locations](#4-ip-locations): country, city and network fields from
    a free lookup service.
+5. [Using an LLM](#5-using-an-llm): the text report and the MCP server.
 
 The [README](README.md) has the short version.
 
@@ -848,3 +849,83 @@ fields.
 Behind a load balancer or CDN, `$remote_addr` is the proxy, not the visitor.
 Fix that in nginx with `set_real_ip_from` and `real_ip_header` (the realip
 module), so the log records the real client.
+
+---
+
+## 5. Using an LLM
+
+There are two ways to have an LLM look at your logs. Paste it a report, or
+let it ask its own questions over MCP.
+
+### The report
+
+The Report tab (`r`) sums everything up as plain text: totals against the
+previous half of the range, a timeline, status codes, domains, top, failing,
+slow and trending paths, clients, scanners and the latest error lines. It
+follows the dashboard's window, zoom and filter, and updates every 10 seconds
+unless paused. `c` copies it. Over ssh, the copy goes through your terminal
+(OSC 52), which some terminals block.
+
+The same text from the shell:
+
+```sh
+datacat report access.log                       # everything in the file
+datacat report -window 24h -filter 'host = api.example.com' web1:/var/log/nginx/access.log
+```
+
+A report is about 15 KB. Query string values are masked (`?token=***`), since
+they often hold secrets. IPs and paths are not.
+
+### The MCP server
+
+```sh
+datacat -mcp access.log                 # http://127.0.0.1:7332/mcp
+datacat -mcp=9000 access.log            # another port on 127.0.0.1
+datacat -mcp=0.0.0.0:7332 access.log    # reachable from other machines, needs a token
+```
+
+A value needs the `=`: in `-mcp 9000`, the 9000 would be read as a log file.
+The server runs as long as the dashboard is open. The footer shows how many
+calls it served.
+
+Connect Claude Code once. It finds the server again on later runs:
+
+```sh
+claude mcp add --transport http datacat http://127.0.0.1:7332/mcp
+```
+
+For other clients, add a server of type "streamable HTTP" with that URL.
+
+| tool | what it does |
+|---|---|
+| `summary` | the report above, for any range and filter |
+| `query` | runs one query in [datacat's language](#2-the-query-language) |
+| `status` | sources, their errors, the time range in memory, and fields your log format lacks |
+
+There is also a prompt, `investigate`, with an optional focus. In Claude Code:
+`/mcp__datacat__investigate`.
+
+The tools see every loaded record, whatever the dashboard's filter, window or
+zoom is set to. They only see what is in memory, so raise `max_records` or
+`-n` to let the LLM look further back.
+
+### Security
+
+- The tools only read. Nothing can change the dashboard or reach your servers.
+- By default only programs on your machine can connect, and requests from web
+  pages are refused.
+- To require a token, set `DATACAT_MCP_TOKEN` before starting datacat. It is
+  mandatory when listening on anything but 127.0.0.1. Clients send it as a
+  header:
+
+  ```sh
+  claude mcp add --transport http datacat http://web1:7332/mcp --header "Authorization: Bearer $DATACAT_MCP_TOKEN"
+  ```
+
+  The connection itself is plain HTTP. Across an untrusted network, keep
+  datacat on 127.0.0.1 and use an ssh tunnel.
+- What the LLM reads goes to its provider: client IPs, paths, user agents and,
+  unlike in the report, `tail` lines with full query strings.
+- Attackers choose their own paths and user agents, so a log line can contain
+  text aimed at an LLM. The tools tell it to treat logs as data, but that is
+  no guarantee. Be careful with an LLM that can also run commands unattended.

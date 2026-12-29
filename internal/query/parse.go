@@ -205,7 +205,16 @@ type parser struct {
 }
 
 func (p *parser) peek() tok { return p.toks[p.i] }
-func (p *parser) next() tok { t := p.toks[p.i]; p.i++; return t }
+
+// next consumes a token. It stays on the final tEOF, so callers may peek
+// again (for an error position) after running out of input.
+func (p *parser) next() tok {
+	t := p.toks[p.i]
+	if t.kind != tEOF {
+		p.i++
+	}
+	return t
+}
 
 func (p *parser) isWord(w string) bool {
 	t := p.peek()
@@ -663,6 +672,9 @@ func (p *parser) options(st *Stage, allowed ...string) error {
 			return fmt.Errorf("at %d: unexpected %q", t.pos, t.s)
 		}
 		if n, err := strconv.Atoi(w); err == nil && ok("limit") {
+			if n <= 0 {
+				return fmt.Errorf("at %d: limit needs a positive number", t.pos)
+			}
 			st.Limit = n
 			continue
 		}
