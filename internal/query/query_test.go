@@ -111,3 +111,52 @@ func TestParseErrors(t *testing.T) {
 		}
 	}
 }
+
+// Queries come from half-typed filter boxes and from MCP clients; none may
+// panic, whatever they contain.
+func TestNoPanics(t *testing.T) {
+	s := mkStore(t, line("10:00:00", "GET", "/a", 200, "x.com", 0.5), line("10:05:00", "GET", "/b", 500, "x.com", 0.5))
+	words := []string{"status", "in", "(", ")", ",", "500", "-5", "0", "=", ">=", "~", "!", "not", "and", "or", "|", "*", "path",
+		"count", "stats", "top", "timeseries", "trend", "tail", "by", "limit", "every", "1m", "p95", "pct", "asc", "down", `"x"`}
+	try := func(q string) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("%q: panic: %v", q, r)
+			}
+		}()
+		if pq, err := Parse(q); err == nil {
+			Exec(s, pq, Options{})
+		}
+	}
+	for _, a := range words {
+		try(a)
+		for _, b := range words {
+			try(a + " " + b)
+			for _, c := range words {
+				try(a + " " + b + " " + c)
+				try("status in " + a + " " + b + " " + c)
+				try("stats " + a + " " + b + " " + c)
+			}
+		}
+	}
+	for _, q := range []string{"top path -5", "top path 0", "tail limit 0"} {
+		if _, err := Parse(q); err == nil {
+			t.Errorf("%q: expected error", q)
+		}
+	}
+}
+
+// A chart zoomed to a range keeps it after those records were evicted.
+func TestRangeOlderThanData(t *testing.T) {
+	s := mkStore(t, line("10:00:00", "GET", "/a", 200, "x.com", 0.5), line("10:05:00", "GET", "/b", 500, "x.com", 0.5))
+	old := s.Info().MinT - int64(time.Hour)
+	for _, src := range []string{"count", "top path", "timeseries by path", "trend path", "tail"} {
+		q, err := Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := Exec(s, q, Options{From: old, To: old + int64(time.Minute)}); r.Matched != 0 {
+			t.Errorf("%s: matched %d records outside the range", src, r.Matched)
+		}
+	}
+}

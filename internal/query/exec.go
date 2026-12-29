@@ -65,6 +65,7 @@ func Exec(s *store.Store, q *Query, o Options) *Result {
 	if o.From == 0 || o.From < info.MinT {
 		o.From = info.MinT
 	}
+	o.From = min(o.From, o.To) // a range older than the oldest record matches nothing
 	if o.Buckets <= 0 {
 		o.Buckets = 60
 	}
